@@ -1,0 +1,11 @@
+lead_source,source_category,is_paid,channel
+Web,Inbound,false,Digital
+Phone Inquiry,Inbound,false,Direct
+Partner Referral,Referral,false,Partner
+Purchased List,Outbound,true,Direct
+Web Site,Inbound,false,Digital
+Cold Call,Outbound,false,Direct
+Internal,Internal,false,Internal
+Employee Referral,Referral,false,Internal
+Word of mouth,Referral,false,Organic
+Other,Other,false,Other

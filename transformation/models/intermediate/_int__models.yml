@@ -1,0 +1,128 @@
+version: 2
+
+models:
+  - name: int_opportunities_enriched
+    description: >
+      Opportunities joined with accounts, users, stage seed, and lead source seed.
+      Includes deal size classification, fiscal quarter, and window-function rankings.
+    config:
+      tags: ['intermediate', 'daily']
+    columns:
+      - name: opportunity_id
+        description: Primary key from Salesforce opportunity.
+        tests:
+          - unique
+          - not_null
+      - name: amount
+        description: Opportunity value in base currency.
+      - name: deal_size_category
+        description: Macro-derived bucket — Small / Medium / Large / Enterprise.
+        tests:
+          - accepted_values:
+              values: ['Small', 'Medium', 'Large', 'Enterprise', 'Unknown']
+      - name: stagename
+        description: Current pipeline stage name.
+      - name: isclosed
+        description: Boolean — true when opportunity is in a closed stage.
+      - name: iswon
+        description: Boolean — true when opportunity is closed-won.
+
+  - name: int_leads_with_conversion
+    description: >
+      Leads enriched with lead source seed, conversion flag, and days-to-convert metric.
+      Window functions show conversion rates by source.
+    config:
+      tags: ['intermediate', 'daily']
+    columns:
+      - name: lead_id
+        description: Primary key from Salesforce lead.
+        tests:
+          - unique
+          - not_null
+      - name: isconverted
+        description: Boolean — true when lead has been converted.
+      - name: days_to_convert
+        description: Number of days from lead creation to conversion. Null if not converted.
+      - name: lead_channel
+        description: High-level channel from lead_source_mapping seed.
+
+  - name: int_cases_with_sla
+    description: >
+      Cases enriched with priority config seed, SLA breach logic via custom macro,
+      and case age calculations. Window functions show account-level case metrics.
+    config:
+      tags: ['intermediate', 'daily']
+    columns:
+      - name: case_id
+        description: Primary key from Salesforce case.
+        tests:
+          - unique
+          - not_null
+      - name: priority
+        description: Case priority from Salesforce.
+        tests:
+          - accepted_values:
+              values: ['High', 'Medium', 'Low']
+      - name: is_sla_breached
+        description: Boolean derived from slaviolation__c using is_sla_breached macro.
+      - name: is_breached_by_target
+        description: Boolean — true when case age hours exceed the priority SLA target.
+
+  - name: int_contacts_with_accounts
+    description: >
+      Contacts joined with accounts and users. Includes surrogate key via dbt_utils
+      and contact rank within account window function.
+    config:
+      tags: ['intermediate']
+    columns:
+      - name: contact_account_key
+        description: Surrogate key generated from contact_id + accountid.
+        tests:
+          - unique
+          - not_null
+      - name: contact_id
+        description: Natural key from Salesforce contact.
+        tests:
+          - not_null
+      - name: accountid
+        description: FK to Salesforce account.
+
+  - name: int_campaign_performance
+    description: >
+      Campaigns with ROI, cost-per-lead, conversion rates, and spend share.
+      All division operations use safe_divide macro to handle nulls and zeros.
+    config:
+      tags: ['intermediate']
+    columns:
+      - name: campaign_id
+        description: Primary key from Salesforce campaign.
+        tests:
+          - unique
+          - not_null
+      - name: campaign_type
+        description: Type of campaign.
+      - name: campaign_roi
+        description: Return on investment — (won_amount - actual_cost) / actual_cost.
+      - name: cost_per_lead
+        description: Actual cost divided by number of leads generated.
+
+  - name: int_rep_activity_summary
+    description: >
+      One row per active sales rep aggregating opportunity and case metrics.
+      Includes department-level rank and running total of won revenue using window functions.
+    config:
+      tags: ['intermediate', 'daily']
+    columns:
+      - name: user_id
+        description: Primary key — Salesforce user ID.
+        tests:
+          - unique
+          - not_null
+      - name: win_rate
+        description: Won opportunities / closed opportunities. Uses safe_divide macro.
+      - name: revenue_rank
+        description: Global rank of rep by total won amount descending.
+      - name: revenue_rank_in_dept
+        description: Rank of rep within their department by total won amount.
+      - name: running_total_won_amount
+        description: Cumulative won amount ordered by rep performance descending.

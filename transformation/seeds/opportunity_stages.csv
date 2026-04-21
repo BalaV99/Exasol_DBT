@@ -1,0 +1,11 @@
+stage_name,stage_order,is_closed,is_won,probability_default
+Prospecting,1,false,false,10
+Qualification,2,false,false,20
+Needs Analysis,3,false,false,30
+Value Proposition,4,false,false,40
+Id. Decision Makers,5,false,false,50
+Perception Analysis,6,false,false,60
+Proposal/Price Quote,7,false,false,70
+Negotiation/Review,8,false,false,80
+Closed Won,9,true,true,100
+Closed Lost,10,true,false,0

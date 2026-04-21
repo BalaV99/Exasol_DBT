@@ -1,0 +1,292 @@
+version: 2
+
+models:
+
+  - name: fct_opportunities
+    description: >
+      One row per Salesforce opportunity. Central fact table of the sales pipeline.
+      Enriched with account, user, campaign context from the intermediate layer and
+      stage history metrics from int_opportunity_history_pivoted.
+      Use this table to analyse win rates, deal size, pipeline velocity and rep performance.
+    config:
+      tags: ['marts', 'daily']
+    columns:
+      - name: opportunity_key
+        description: Surrogate primary key generated from opportunity_id.
+        tests:
+          - unique
+          - not_null
+      - name: opportunity_id
+        description: Natural key from Salesforce opportunity object.
+        tests:
+          - unique
+          - not_null
+      - name: account_id
+        description: Foreign key to dim_accounts.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_accounts')
+              field: account_id
+              severity: warn
+      - name: user_id
+        description: Foreign key to dim_users (opportunity owner).
+        tests:
+          - relationships:
+              to: ref('dim_users')
+              field: user_id
+              severity: warn
+      - name: campaign_id
+        description: Foreign key to dim_campaigns. Nullable — not all opportunities have a campaign.
+      - name: stagename
+        description: Current pipeline stage of the opportunity.
+        tests:
+          - not_null
+      - name: deal_size_category
+        description: Macro-derived deal size bucket based on amount.
+        tests:
+          - accepted_values:
+              values: ['Small', 'Medium', 'Large', 'Enterprise', 'Unknown']
+      - name: forecastcategory
+        description: Salesforce forecast category for the opportunity.
+        tests:
+          - accepted_values:
+              values: ['Pipeline', 'BestCase', 'Commit', 'Omitted', 'Closed']
+              severity: warn
+      - name: amount
+        description: Opportunity value in base currency. Can be null for early-stage deals.
+      - name: probability
+        description: Estimated close probability as a percentage (0–100).
+      - name: isclosed
+        description: Boolean — true when the opportunity is in a terminal stage.
+      - name: iswon
+        description: Boolean — true only for Closed Won opportunities.
+      - name: days_to_close
+        description: Calendar days between created date and close date.
+      - name: total_stage_changes
+        description: Count of stage transitions from opportunity history.
+      - name: close_fiscal_quarter
+        description: Fiscal quarter label of the close date, e.g. FY2024-Q3.
+
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns:
+            - opportunity_id
+            - account_id
+
+  - name: fct_cases
+    description: >
+      One row per Salesforce support case. Tracks case lifecycle, SLA compliance,
+      escalation status, and account-level support load.
+      Use this table for support team performance, SLA breach analysis, and customer health scoring.
+    config:
+      tags: ['marts', 'daily']
+    columns:
+      - name: case_key
+        description: Surrogate primary key generated from case_id.
+        tests:
+          - unique
+          - not_null
+      - name: case_id
+        description: Natural key from Salesforce case object.
+        tests:
+          - unique
+          - not_null
+      - name: account_id
+        description: Foreign key to dim_accounts.
+        tests:
+          - relationships:
+              to: ref('dim_accounts')
+              field: account_id
+              severity: warn
+      - name: contact_id
+        description: Foreign key to dim_contacts. Nullable — not all cases have a contact.
+        tests:
+          - relationships:
+              to: ref('dim_contacts')
+              field: contact_id
+              severity: warn
+      - name: user_id
+        description: Foreign key to dim_users (case owner).
+      - name: priority
+        description: Case priority — drives SLA target hours from seed.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['High', 'Medium', 'Low']
+      - name: status
+        description: Current status of the case.
+        tests:
+          - accepted_values:
+              values: ['New', 'Working', 'Escalated', 'Closed']
+              severity: warn
+      - name: origin
+        description: Channel through which the case was raised.
+        tests:
+          - accepted_values:
+              values: ['Phone', 'Email', 'Web']
+              severity: warn
+      - name: is_sla_breached
+        description: Boolean derived via is_sla_breached macro from slaviolation__c field.
+      - name: is_breached_by_target
+        description: Boolean — true when case age in hours exceeds the seed-defined SLA target for that priority.
+      - name: case_age_hours
+        description: Hours from case creation to close (or now if still open).
+      - name: is_high_priority
+        description: Boolean from case_priority_config seed — true for High priority cases.
+
+  - name: fct_leads
+    description: >
+      One row per Salesforce lead. Tracks the full lead lifecycle from creation through
+      conversion. Includes source attribution, conversion metrics, and window-based
+      conversion rates by source channel.
+      Use this table for top-of-funnel analysis, lead source ROI, and conversion funnel reporting.
+    config:
+      tags: ['marts', 'daily']
+    columns:
+      - name: lead_key
+        description: Surrogate primary key generated from lead_id.
+        tests:
+          - unique
+          - not_null
+      - name: lead_id
+        description: Natural key from Salesforce lead object.
+        tests:
+          - unique
+          - not_null
+      - name: user_id
+        description: Foreign key to dim_users (lead owner).
+        tests:
+          - relationships:
+              to: ref('dim_users')
+              field: user_id
+              severity: warn
+      - name: created_date_id
+        description: Foreign key to dim_date on the lead creation date.
+        tests:
+          - relationships:
+              to: ref('dim_date')
+              field: date_id
+              severity: warn
+      - name: status
+        description: Current status of the lead in the pipeline.
+        tests:
+          - accepted_values:
+              values: ['Open - Not Contacted', 'Working - Contacted',
+                       'Closed - Converted', 'Closed - Not Converted']
+              severity: warn
+      - name: leadsource
+        description: Original source of the lead.
+      - name: lead_channel
+        description: High-level channel from lead_source_mapping seed.
+      - name: isconverted
+        description: Boolean — true when the lead has been converted to an account/contact/opportunity.
+      - name: days_to_convert
+        description: Days from lead creation to conversion. Null if not yet converted.
+      - name: source_conversion_rate
+        description: Conversion rate of all leads from the same source. Computed via safe_divide macro.
+      - name: total_leads_from_source
+        description: Window count of all leads sharing the same lead source.
+      - name: converted_leads_from_source
+        description: Window count of converted leads from the same lead source.
+
+  - name: fct_campaign_performance
+    description: >
+      One row per Salesforce campaign with full performance and ROI metrics.
+      Built from int_campaign_performance which calculates rates and costs using
+      the safe_divide macro to handle zero/null denominators gracefully.
+      Use this table for marketing spend analysis, channel attribution, and campaign ROI reporting.
+    config:
+      tags: ['marts']
+    columns:
+      - name: campaign_key
+        description: Surrogate primary key generated from campaign_id.
+        tests:
+          - unique
+          - not_null
+      - name: campaign_id
+        description: Natural key from Salesforce campaign object.
+        tests:
+          - unique
+          - not_null
+      - name: user_id
+        description: Foreign key to dim_users (campaign owner).
+        tests:
+          - relationships:
+              to: ref('dim_users')
+              field: user_id
+              severity: warn
+      - name: campaign_type
+        description: Type of marketing campaign.
+        tests:
+          - accepted_values:
+              values: ['Conference', 'Webinar', 'Trade Show', 'Public Relations',
+                       'Partners', 'Referral Program', 'Advertisement', 'Banner Ads',
+                       'Direct Mail', 'Email', 'Telemarketing', 'Other']
+              severity: warn
+      - name: status
+        description: Campaign execution status.
+        tests:
+          - accepted_values:
+              values: ['Planned', 'In Progress', 'Completed', 'Aborted']
+              severity: warn
+      - name: campaign_roi
+        description: (Won amount - actual cost) / actual cost. Null when actual cost is zero.
+      - name: cost_per_lead
+        description: Actual cost divided by number of leads. Uses safe_divide macro.
+      - name: cost_per_conversion
+        description: Actual cost divided by converted leads. Uses safe_divide macro.
+      - name: response_rate
+        description: Responses divided by number sent. Uses safe_divide macro.
+      - name: lead_conversion_rate
+        description: Converted leads divided by total leads. Uses safe_divide macro.
+      - name: opportunity_win_rate
+        description: Won opportunities divided by total opportunities. Uses safe_divide macro.
+      - name: campaign_revenue_rank
+        description: Rank of campaign by won revenue, descending.
+      - name: pct_of_total_spend
+        description: This campaign's actual cost as a share of total marketing spend.
+
+  - name: fct_rep_performance
+    description: >
+      One row per active sales rep. Aggregates opportunity and case metrics from
+      int_rep_activity_summary. Includes global and department-level revenue ranks,
+      running totals, win rate, and escalation rate.
+      Use this table for sales rep scorecards, leaderboards, and territory analysis.
+    config:
+      tags: ['marts', 'daily']
+    columns:
+      - name: rep_key
+        description: Surrogate primary key generated from user_id.
+        tests:
+          - unique
+          - not_null
+      - name: user_id
+        description: Natural key — Salesforce user ID. FK to dim_users.
+        tests:
+          - unique
+          - not_null
+          - relationships:
+              to: ref('dim_users')
+              field: user_id
+              severity: warn
+      - name: win_rate
+        description: Won opportunities divided by closed opportunities. Uses safe_divide macro.
+      - name: escalation_rate
+        description: Escalated cases divided by total cases owned. Uses safe_divide macro.
+      - name: revenue_rank
+        description: Global rank of rep by total won amount, descending.
+        tests:
+          - not_null
+      - name: revenue_rank_in_dept
+        description: Rank of rep within their department by total won amount.
+        tests:
+          - not_null
+      - name: running_total_won_amount
+        description: Cumulative won amount ordered by rep performance descending.
+      - name: open_opportunities
+        description: Total opportunities minus won and lost — currently active pipeline.
+      - name: department
+        description: Department the rep belongs to.
+      - name: role_name
+        description: Name of the rep's Salesforce user role.
